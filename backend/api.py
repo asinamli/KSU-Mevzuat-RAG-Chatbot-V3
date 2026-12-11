@@ -8,7 +8,7 @@ import uuid
 from contextlib import asynccontextmanager
 from typing import Any, Dict, List, Optional
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import APIRouter, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 import rag_llm
@@ -16,6 +16,7 @@ from api_schemas import HealthResponse, QuestionRequest, QuestionResponse, Ready
 from config import Settings
 
 logger = logging.getLogger(__name__)
+router = APIRouter()
 
 sessions: Dict[str, Dict[str, Any]] = {}
 
@@ -37,7 +38,6 @@ async def lifespan(app: FastAPI):
         format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
     )
     logger.info("API başlatılıyor.")
-    Settings()
     app.state.rag_ready = False
 
     try:
@@ -50,10 +50,6 @@ async def lifespan(app: FastAPI):
     logger.info("API kapanıyor.")
 
 
-app = FastAPI(title="KSÜ Mevzuat RAG API", version="2.2.0", lifespan=lifespan)
-
-
-@app.middleware("http")
 async def request_id_middleware(request: Request, call_next):
     request_id = request.headers.get("X-Request-ID") or str(uuid.uuid4())
     request.state.request_id = request_id
@@ -105,7 +101,6 @@ async def request_id_middleware(request: Request, call_next):
     return response
 
 
-@app.exception_handler(Exception)
 async def unhandled_exception_handler(request: Request, exc: Exception):
     logger.error(
         "Beklenmeyen API hatası: %s",
@@ -119,34 +114,24 @@ async def unhandled_exception_handler(request: Request, exc: Exception):
     )
 
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-
-
-
-@app.get("/", response_model=Dict[str, str])
+@router.get("/", response_model=Dict[str, str])
 def read_root():
     return {"message": "KSÜ Mevzuat RAG API Çalışıyor!", "version": "2.2.0"}
 
 
-@app.get("/health", response_model=HealthResponse)
-def health_check():
+@router.get("/health", response_model=HealthResponse)
+def health_check(request: Request):
     return HealthResponse(
         status="healthy",
-        rag_ready=getattr(app.state, "rag_ready", False),
+        rag_ready=getattr(request.app.state, "rag_ready", False),
         model=rag_llm.MODEL_NAME,
         collection=rag_llm.COLLECTION_NAME,
     )
 
 
-@app.get("/ready", response_model=ReadyResponse)
-def readiness_check():
-    rag_ready = getattr(app.state, "rag_ready", False)
+@router.get("/ready", response_model=ReadyResponse)
+def readiness_check(request: Request):
+    rag_ready = getattr(request.app.state, "rag_ready", False)
 
     if not rag_ready:
         raise HTTPException(status_code=503, detail="RAG sistemi hazır değil")
@@ -326,7 +311,7 @@ def _parse_clarification_answer(answer: str, pending: Dict[str, Any]) -> Optiona
     return None
 
 
-@app.post("/ask", response_model=QuestionResponse)
+@router.post("/ask", response_model=QuestionResponse)
 def ask_question(req: QuestionRequest):
     try:
         session_id = req.session_id or str(uuid.uuid4())
@@ -447,14 +432,14 @@ def ask_question(req: QuestionRequest):
         raise HTTPException(status_code=500, detail="Sistem hatası")
 
 
-@app.post("/ask/clarify", response_model=QuestionResponse)
+@router.post("/ask/clarify", response_model=QuestionResponse)
 def ask_with_clarification(req: QuestionRequest):
     if not req.clarification:
         raise HTTPException(status_code=400, detail="clarification parametresi gerekli")
     return ask_question(req)
 
 
-@app.delete("/session/{session_id}")
+@router.delete("/session/{session_id}")
 def clear_session(session_id: str):
     if session_id in sessions:
         del sessions[session_id]
@@ -462,11 +447,33 @@ def clear_session(session_id: str):
     return {"message": "Session bulunamadı"}
 
 
-@app.get("/session/{session_id}/history")
+@router.get("/session/{session_id}/history")
 def get_session_history(session_id: str):
     if session_id not in sessions:
         return {"history": [], "message": "Session bulunamadı"}
     return {"history": sessions[session_id]["history"]}
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    if settings is None:
+        settings = Settings()
+
+    app = FastAPI(title="KSÜ Mevzuat RAG API", version="2.2.0", lifespan=lifespan)
+    app.state.settings = settings
+    app.middleware("http")(request_id_middleware)
+    app.add_exception_handler(Exception, unhandled_exception_handler)
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.CORS_ALLOWED_ORIGINS.copy(),
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+    app.include_router(router)
+    return app
+
+
+app = create_app()
 
 
 if __name__ == "__main__":

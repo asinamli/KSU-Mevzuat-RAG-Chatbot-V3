@@ -1,5 +1,6 @@
 import pytest
 from pydantic import ValidationError
+from pydantic_settings import SettingsError
 
 from config import Settings
 
@@ -41,4 +42,42 @@ def test_settings_reject_empty_qdrant_url(monkeypatch):
     monkeypatch.setenv("QDRANT_URL", "")
 
     with pytest.raises(ValidationError):
+        Settings()
+
+
+def test_settings_default_cors_allowed_origins_is_empty(monkeypatch):
+    monkeypatch.delenv("CORS_ALLOWED_ORIGINS", raising=False)
+
+    assert Settings().CORS_ALLOWED_ORIGINS == []
+
+
+def test_settings_loads_cors_allowed_origins_from_environment(monkeypatch):
+    monkeypatch.setenv(
+        "CORS_ALLOWED_ORIGINS",
+        '["http://localhost:5500", "http://127.0.0.1:5500"]',
+    )
+
+    assert Settings().CORS_ALLOWED_ORIGINS == [
+        "http://localhost:5500",
+        "http://127.0.0.1:5500",
+    ]
+
+
+def test_settings_accepts_explicit_empty_cors_allowed_origins(monkeypatch):
+    monkeypatch.setenv("CORS_ALLOWED_ORIGINS", "[]")
+
+    assert Settings().CORS_ALLOWED_ORIGINS == []
+
+
+def test_settings_rejects_invalid_cors_allowed_origins_json(monkeypatch):
+    monkeypatch.setenv("CORS_ALLOWED_ORIGINS", '["http://localhost:5500"')
+
+    with pytest.raises(SettingsError, match="CORS_ALLOWED_ORIGINS"):
+        Settings()
+
+
+def test_settings_rejects_wildcard_cors_origin(monkeypatch):
+    monkeypatch.setenv("CORS_ALLOWED_ORIGINS", '["*"]')
+
+    with pytest.raises(ValidationError, match="CORS_ALLOWED_ORIGINS"):
         Settings()

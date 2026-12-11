@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from pydantic import field_validator
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -14,6 +14,7 @@ class Settings(BaseSettings):
     QDRANT_URL: str = "http://localhost:6333"
     QDRANT_COLLECTION: str = "mevzuat_rag"
     EMBED_MODEL: str = "ytu-ce-cosmos/turkish-e5-large"
+    CORS_ALLOWED_ORIGINS: list[str] = Field(default_factory=list)
 
     @field_validator("QDRANT_URL")
     @classmethod
@@ -22,3 +23,10 @@ class Settings(BaseSettings):
         if not value:
             raise ValueError("QDRANT_URL boş olamaz")
         return value
+
+    @field_validator("CORS_ALLOWED_ORIGINS")
+    @classmethod
+    def validate_cors_allowed_origins(cls, origins: list[str]) -> list[str]:
+        if "*" in origins:
+            raise ValueError("CORS_ALLOWED_ORIGINS joker karakter (*) içeremez")
+        return origins

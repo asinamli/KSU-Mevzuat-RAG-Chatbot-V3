@@ -286,13 +286,11 @@ def test_ask_applies_clarification_to_original_question(monkeypatch):
     }
 
 
-def test_startup_rejects_invalid_settings(monkeypatch):
+def test_create_app_rejects_invalid_settings(monkeypatch):
     monkeypatch.setenv("QDRANT_URL", "")
-    monkeypatch.setattr(api.rag_llm, "initialize_rag", lambda: None)
 
-    with pytest.raises(ValidationError):
-        with TestClient(api.app):
-            pass
+    with pytest.raises(ValidationError, match="QDRANT_URL"):
+        api.create_app()
 
 
 def test_startup_marks_rag_not_ready_when_initialization_fails(monkeypatch):
@@ -452,3 +450,63 @@ def test_failed_request_log_includes_request_context(monkeypatch, caplog):
     assert "method=DELETE" in message
     assert "path=/session/test-session" in message
     assert "status_code=500" in message
+
+
+@pytest.fixture
+def cors_allowed_origins():
+    return '["http://localhost:5500"]'
+
+
+@pytest.fixture
+def cors_client(monkeypatch, cors_allowed_origins):
+    monkeypatch.setenv("CORS_ALLOWED_ORIGINS", cors_allowed_origins)
+    monkeypatch.setattr(api.rag_llm, "initialize_rag", lambda: None)
+
+    with TestClient(api.create_app()) as test_client:
+        yield test_client
+
+
+def test_cors_preflight_allows_configured_origin(cors_client):
+    origin = "http://localhost:5500"
+    response = cors_client.options(
+        "/ask",
+        headers={
+            "Origin": origin,
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "Content-Type",
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.headers.get("Access-Control-Allow-Origin") == origin
+
+
+def test_cors_preflight_omits_header_for_untrusted_origin(cors_client):
+    response = cors_client.options(
+        "/ask",
+        headers={
+            "Origin": "https://untrusted.example",
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "Content-Type",
+        },
+    )
+
+    assert "Access-Control-Allow-Origin" not in response.headers
+
+
+def test_cors_health_allows_configured_origin(cors_client):
+    origin = "http://localhost:5500"
+    response = cors_client.get("/health", headers={"Origin": origin})
+
+    assert response.status_code == 200
+    assert response.headers.get("Access-Control-Allow-Origin") == origin
+
+
+@pytest.mark.parametrize("cors_allowed_origins", ["[]"])
+def test_cors_empty_allowlist_omits_header(cors_client):
+    response = cors_client.get(
+        "/health", headers={"Origin": "http://localhost:5500"}
+    )
+
+    assert response.status_code == 200
+    assert "Access-Control-Allow-Origin" not in response.headers
