@@ -118,6 +118,44 @@ def test_ask_does_not_expose_internal_exception_details(monkeypatch):
     assert sensitive_detail not in response.json()["detail"]
 
 
+def test_ask_handles_ollama_response_error_without_leaking_details(monkeypatch):
+    rag = api.rag_llm
+    sensitive_detail = "Synthetic llama-server CUDA failure: 0xc0000409"
+    session_id = "ollama-response-error"
+    hit = rag.RankedHit(
+        payload={
+            "source": "test-belge.pdf",
+            "text": "Mezuniyet başvurusu öğrenci işleri birimine yapılır.",
+        },
+        score=0.95,
+        dense_score=0.95,
+        lexical_score=0.0,
+        rerank_score=0.95,
+    )
+    chat_calls = []
+
+    def fail_chat(**kwargs):
+        chat_calls.append(kwargs)
+        raise rag.ollama.ResponseError(sensitive_detail, status_code=500)
+
+    monkeypatch.setattr(rag, "embed_model", object())
+    monkeypatch.setattr(rag, "client", object())
+    monkeypatch.setattr(rag, "_retrieve", lambda *args, **kwargs: [hit])
+    monkeypatch.setattr(rag.ollama, "chat", fail_chat)
+
+    response = client.post(
+        "/ask",
+        json={"question": "Mezuniyet başvurusu nereye yapılır?", "session_id": session_id},
+    )
+    history = client.get(f"/session/{session_id}/history").json()["history"]
+
+    assert len(chat_calls) == 1
+    assert response.status_code == 500
+    assert response.json() == {"detail": "Sistem hatası"}
+    assert sensitive_detail not in response.text
+    assert history == []
+
+
 def test_ask_rejects_empty_question():
     response = client.post(
         "/ask",

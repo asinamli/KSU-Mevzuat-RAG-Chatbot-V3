@@ -1874,8 +1874,7 @@ def ask(
 
     except Exception as e:
         logger.error("RAG hatası: %s", str(e), exc_info=True)
-        duration = time.time() - start_time
-        return f"Sistem hatası: {str(e)}", [], duration, []
+        raise
 
 
 def ask_with_clarification(
